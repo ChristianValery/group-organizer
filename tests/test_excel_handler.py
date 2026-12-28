@@ -203,6 +203,33 @@ class TestExcelUtils(unittest.TestCase):
         self.assertEqual(table1, ["Alice", "Bob"])
         self.assertEqual(table2, ["Charlie", ""])
 
+    def test_read_file_strips_spaces(self):
+        """
+        Test that spaces around names and inside pairs are removed.
+        """
+        df = pd.DataFrame({
+            "name": ["Alice ", " Bob", "Charlie"],
+            "compatible": ["Alice : Bob", pd.NA, pd.NA],
+            "incompatible": [" Alice/ Charlie", pd.NA, pd.NA]
+        })
+        file_path = self._create_temp_excel_file(df)
+        self.assertTrue(has_valid_structure(file_path))
+        self.assertEqual(read_file(file_path), (
+            ["Alice", "Bob", "Charlie"], [("Alice", "Bob")], [("Alice", "Charlie")]))
+
+    def test_process_file_unreadable(self):
+        """
+        Test that a file with the right extension but the wrong content is refused.
+        """
+        for content in (b"not a workbook", b"PK\x03\x04 truncated", b""):
+            with self.subTest(content=content):
+                tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".xlsx")
+                tmp.write(content)
+                tmp.close()
+                self.temp_files.append(tmp.name)
+                success, _ = process_file(tmp.name)
+                self.assertFalse(success)
+
 
 if __name__ == '__main__':
     unittest.main()
