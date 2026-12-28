@@ -9,6 +9,7 @@ python -m unittest tests.test_main
 
 
 import asyncio
+import datetime
 import importlib
 import io
 import os
@@ -17,7 +18,7 @@ import unittest
 from unittest import mock
 
 import pandas as pd
-from fastapi import UploadFile
+from fastapi import HTTPException, UploadFile
 
 
 class TestUpload(unittest.TestCase):
@@ -100,6 +101,56 @@ class TestUpload(unittest.TestCase):
                 left = [name for name in os.listdir(self.directory.name)
                         if name.endswith(".xlsx")]
                 self.assertEqual(left, [])
+
+    def _create_plan(self, age: datetime.timedelta = datetime.timedelta()) -> str:
+        """Uploads a valid file, and makes the saved plan as old as requested."""
+        session_id = self._upload(self._workbook(["Alice", "Bob"]))["session_id"]
+        db = self.main.SessionLocal()
+        db.get(self.main.SeatingSession, session_id).create_at -= age
+        db.commit()
+        db.close()
+        return session_id
+
+    def _saved_ids(self) -> set:
+        db = self.main.SessionLocal()
+        ids = {row.session_id for row in db.query(self.main.SeatingSession)}
+        db.close()
+        return ids
+
+    def test_download_leaves_no_file(self):
+        """Test that the plan is downloaded without a copy on the disk."""
+        session_id = self._create_plan()
+        response = asyncio.run(self.main.download_seating(session_id))
+        plan = pd.read_excel(io.BytesIO(response.body))
+        self.assertCountEqual(plan["Table_1"].dropna(), ["Alice", "Bob"])
+        self.assertEqual(os.listdir(self.directory.name), ["database"])
+
+    def test_plan_expires_after_24_hours(self):
+        """Test that a plan can be downloaded for 24 hours, but not longer."""
+        recent = self._create_plan(datetime.timedelta(hours=23, minutes=55))
+        expired = self._create_plan(datetime.timedelta(hours=24, minutes=5))
+        self.assertEqual(
+            asyncio.run(self.main.download_seating(recent)).status_code, 200)
+        with self.assertRaises(HTTPException) as error:
+            asyncio.run(self.main.download_seating(expired))
+        self.assertEqual(error.exception.status_code, 404)
+
+    def test_upload_deletes_expired_plans(self):
+        """Test that an upload deletes the expired plans and keeps the others."""
+        recent = self._create_plan()
+        expired = self._create_plan(datetime.timedelta(hours=25))
+        self._upload(b"not a workbook")
+        self.assertIn(recent, self._saved_ids())
+        self.assertNotIn(expired, self._saved_ids())
+
+    def test_delete_removes_the_plan(self):
+        """Test that the delete endpoint removes the plan from the database."""
+        session_id = self._create_plan()
+        asyncio.run(self.main.delete_seating_plan(session_id))
+        self.assertNotIn(session_id, self._saved_ids())
+        with self.assertRaises(HTTPException) as error:
+            asyncio.run(self.main.delete_seating_plan(session_id))
+        self.assertEqual(error.exception.status_code, 404)
 
 
 if __name__ == '__main__':

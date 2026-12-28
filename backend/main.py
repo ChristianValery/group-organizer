@@ -12,11 +12,11 @@ seating arrangement. It stores the session ID and the seating plan in the
 SQLite database.
 
 The download endpoint accepts a session ID and retrieves the seating plan
-from the database. It writes the seating plan to an Excel file and returns
-it as a FileResponse.
+from the database. It builds the Excel file in memory and returns it.
 
-The delete endpoint accepts a session ID and deletes the seating arrangement
-Excel file from the `backend/files` directory.
+The delete endpoint accepts a session ID and deletes the seating plan from
+the database. Plans older than `PLAN_LIFETIME` are deleted at each upload and
+download.
 
 The application uses the `process_file` and `write_file` functions from the
 `utils.excel_handler` module to process the Excel files.
@@ -41,8 +41,8 @@ a seating arrangement, and stores the session ID and the seating plan in the
 SQLite database.
 
 The `download_seating` endpoint downloads the seating arrangement as an Excel
-file using the session ID. It retrieves the seating plan from the database,
-writes it to an Excel file, and returns it as a `FileResponse`.
+file using the session ID. It retrieves the seating plan from the database
+and builds the file in memory.
 
 To run the application, execute the following command from the `backend` directory:
 ```
@@ -52,17 +52,18 @@ $ uvicorn main:app --reload
 
 
 from typing import Dict
+import io
 import os
 import uuid
 from tempfile import NamedTemporaryFile
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from fastapi import FastAPI, File, Query, UploadFile, HTTPException
-from fastapi.responses import FileResponse
+from fastapi.responses import Response
 
 from sqlalchemy import create_engine, Column, String, JSON, DateTime
 from sqlalchemy.ext.declarative import declarative_base
-from sqlalchemy.orm import sessionmaker
+from sqlalchemy.orm import Session, sessionmaker
 
 from utils.excel_handler import process_file, write_file
 from utils.partition import partition_people
@@ -72,6 +73,9 @@ from utils.openspace import Openspace
 # Use a SQLite database for storing the seating arrangements
 # The database URL is a file path to the SQLite database
 DATABASE_URL = "sqlite:///database/seating.db"
+
+# The plans contain names, so they are only kept long enough to be downloaded
+PLAN_LIFETIME = timedelta(hours=24)
 
 # SQLite creates the file but not its directory, which is absent from a fresh clone
 os.makedirs("database", exist_ok=True)
@@ -98,6 +102,15 @@ Base.metadata.create_all(bind=engine)
 
 # Create the FastAPI application
 app = FastAPI()
+
+
+def delete_expired_plans(db: Session) -> None:
+    """
+    Deletes the seating plans older than PLAN_LIFETIME.
+    """
+    db.query(SeatingSession).filter(
+        SeatingSession.create_at < datetime.now() - PLAN_LIFETIME).delete()
+    db.commit()
 
 
 def safely_delete_file(file_path: str):
@@ -138,6 +151,10 @@ async def upload_excel(
     and stores the session ID and the seating plan in the SQLite database.
     The uploaded file is deleted once processed.
     """
+    db = SessionLocal()
+    delete_expired_plans(db)
+    db.close()
+
     contents = await file.read()
     # Save uploaded file temporarily. It is closed before use, because Windows
     # cannot delete an open file.
@@ -191,61 +208,42 @@ async def upload_excel(
 
 
 @app.get("/download/")
-async def download_seating(session_id: str) -> FileResponse:
+async def download_seating(session_id: str) -> Response:
     """
     Downloads the seating arrangement as an Excel file using the session ID.
-    It retrieves the seating plan from the database, writes it to an Excel file,
-    and returns it as a FileResponse.
+    It retrieves the seating plan from the database and builds the Excel file in
+    memory, so that no copy is left on the disk.
     """
     db = SessionLocal()
-    session_record = db.query(SeatingSession).filter(
-        SeatingSession.session_id == session_id).first()
+    delete_expired_plans(db)
+    session_record = db.get(SeatingSession, session_id)
+    db.close()
     if not session_record:
-        db.close()
         raise HTTPException(
             status_code=404, detail="No seating arrangement available.")
-    if not session_record.seating_plan:
-        db.close()
-        raise HTTPException(
-            status_code=204,
-            detail="No seating arrangement possible with theses compatibility constraints.")
 
-    files_directory = "files"
-    if not os.path.exists(files_directory):
-        os.makedirs(files_directory)
-
+    buffer = io.BytesIO()
+    write_file(buffer, session_record.seating_plan)
     file_name = f"seating_arrangement_{session_id}.xlsx"
-    file_path = os.path.join(files_directory, file_name)
-
-    # Generate the Excel file using the stored seating plan
-    write_file(file_path, session_record.seating_plan)
-
-    db.close()
-
-    return FileResponse(path=file_path, filename=file_name)
+    return Response(
+        content=buffer.getvalue(),
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f'attachment; filename="{file_name}"'})
 
 
 @app.delete("/delete/", response_model=Dict)
-async def delete_seating_file(session_id: str) -> Dict:
+async def delete_seating_plan(session_id: str) -> Dict:
     """
-    Deletes the seating arrangement Excel file from the backend/files directory
-    using the session ID. The database record is left intact.
+    Deletes the seating plan from the database using the session ID, without
+    waiting for its expiry.
     """
     db = SessionLocal()
-    session_record = db.query(SeatingSession).filter(
-        SeatingSession.session_id == session_id
-    ).first()
+    deleted = db.query(SeatingSession).filter(
+        SeatingSession.session_id == session_id).delete()
+    db.commit()
     db.close()
 
-    if not session_record:
+    if not deleted:
         raise HTTPException(
             status_code=404, detail="Seating arrangement not found.")
-
-    file_name = f"seating_arrangement_{session_id}.xlsx"
-    file_path = os.path.join("files", file_name)
-
-    if not os.path.exists(file_path):
-        return {"status": False, "message": "Excel file not found in backend/files directory."}
-
-    safely_delete_file(file_path)
-    return {"status": True, "message": "Excel file deleted successfully."}
+    return {"status": True, "message": "Seating plan deleted successfully."}

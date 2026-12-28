@@ -31,8 +31,6 @@ group-organizer/
 │   ├── requirements.txt
 │   ├── database/
 │   │   └── [SQLite database files]
-│   ├── files/
-│   │   └── [Generated Excel files]
 │   └── utils/
 │       ├── excel_handler.py
 │       ├── partition.py
@@ -75,6 +73,8 @@ group-organizer/
 2. Upload your `.xlsx` file containing attendee information and seating constraints.
 3. Define the desired number of seats per table or group.
 4. Generate the seating plan and download it in Excel format.
+
+The uploaded file is not kept. The generated plan is available for 24 hours; expired plans are deleted the next time the tool is used.
 
 ## Dependencies
 
