@@ -1,4 +1,5 @@
 .*/
+!.github/
 *.ipynb
 __pycache__/
 *.pyc
