@@ -18,6 +18,8 @@ To run the Streamlit app, execute the following command from the `frontend` dire
 
 import io
 import os
+from typing import Optional
+from zipfile import BadZipFile
 
 import pandas as pd
 import streamlit as st
@@ -69,6 +71,26 @@ st.markdown(
 )
 
 
+EXPECTED_COLUMNS = ["name", "compatible", "incompatible"]
+
+
+def read_participants(uploaded_file) -> Optional[pd.DataFrame]:
+    """
+    Reads the uploaded Excel file for display, indexed by name.
+    Shows an error and returns None if it is unreadable or has the wrong columns.
+    """
+    try:
+        df = pd.read_excel(uploaded_file)
+    except (ValueError, KeyError, BadZipFile):
+        st.error("This file could not be read. Please upload a valid .xlsx file.")
+        return None
+    if list(df.columns) != EXPECTED_COLUMNS:
+        st.error("The file must have exactly these columns, in this order: "
+                 "`name`, `compatible`, `incompatible`.")
+        return None
+    return df.fillna("").set_index("name")
+
+
 def main():
     """
     Main function for the Streamlit app with a sidebar and two pages.
@@ -118,7 +140,7 @@ def main():
         # File Upload
         uploaded_file = st.file_uploader(
             "Upload Excel File",
-            type=['xlsx', 'xls'],
+            type=['xlsx'],
             key='file_uploader'
         )
 
@@ -136,10 +158,12 @@ def main():
         # Generate Seating Button
         if uploaded_file:
             if st.button("Generate Seating", key='generateBtn'):
+                # Forget the previous plan, so that it is not shown if this one fails
+                st.session_state.pop('session_id', None)
+                df_uploaded = read_participants(uploaded_file)
+                if df_uploaded is None:
+                    st.stop()
                 try:
-                    df_uploaded = pd.read_excel(uploaded_file)
-                    df_uploaded = df_uploaded.fillna("")
-                    df_uploaded = df_uploaded.set_index("name")
                     data = {'table_capacity': table_capacity}
                     files = {'file': uploaded_file.getvalue()}
                     with st.spinner("Processing your request..."):
