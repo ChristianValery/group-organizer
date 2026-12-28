@@ -57,7 +57,7 @@ import uuid
 from tempfile import NamedTemporaryFile
 from datetime import datetime
 
-from fastapi import FastAPI, File, UploadFile, HTTPException
+from fastapi import FastAPI, File, Query, UploadFile, HTTPException
 from fastapi.responses import FileResponse
 
 from sqlalchemy import create_engine, Column, String, LargeBinary, JSON, DateTime
@@ -72,6 +72,9 @@ from utils.openspace import Openspace
 # Use a SQLite database for storing the seating arrangements
 # The database URL is a file path to the SQLite database
 DATABASE_URL = "sqlite:///database/seating.db"
+
+# SQLite creates the file but not its directory, which is absent from a fresh clone
+os.makedirs("database", exist_ok=True)
 
 # SQLite requires a special flag for multithreading
 engine = create_engine(DATABASE_URL, connect_args={"check_same_thread": False})
@@ -128,7 +131,7 @@ def safely_delete_file(file_path: str):
 
 @app.post("/upload/", response_model=Dict)
 async def upload_excel(
-    table_capacity: int = 4,
+    table_capacity: int = Query(4, ge=1),
     file: UploadFile = File(...),
 ) -> Dict:
     """
@@ -152,9 +155,8 @@ async def upload_excel(
             partition = partition_people(
                 person_names, compatible_tuples, incompatible_tuples, table_capacity)
 
-            num_tables = len(person_names) // table_capacity + \
-                (1 if len(person_names) % table_capacity else 0)
-            open_space = Openspace(num_tables=num_tables,
+            # The constraints may require more tables than the strict minimum
+            open_space = Openspace(num_tables=len(partition),
                                    table_capacity=table_capacity)
 
             if partition:

@@ -1,0 +1,84 @@
+"""
+Test suite for the upload endpoint in the 'backend/main.py' module.
+
+To run this test suite, run the following command from the project root:
+```
+python -m unittest tests.test_main
+```
+"""
+
+
+import asyncio
+import importlib
+import io
+import os
+import tempfile
+import unittest
+from unittest import mock
+
+import pandas as pd
+from fastapi import UploadFile
+
+
+class TestUpload(unittest.TestCase):
+    """
+    Test suite for the upload endpoint, run from an empty directory.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        # The application creates its database in the current directory.
+        cls.directory = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        cls.addClassCleanup(cls.directory.cleanup)
+        cls.addClassCleanup(os.chdir, os.getcwd())
+        os.chdir(cls.directory.name)
+        patcher = mock.patch.object(tempfile, "tempdir", cls.directory.name)
+        patcher.start()
+        cls.addClassCleanup(patcher.stop)
+        cls.main = importlib.import_module("backend.main")
+        cls.addClassCleanup(cls.main.engine.dispose)
+
+    def _upload(self, contents: bytes, table_capacity: int = 4) -> dict:
+        file = UploadFile(io.BytesIO(contents), filename="people.xlsx")
+        return asyncio.run(self.main.upload_excel(table_capacity, file))
+
+    def _workbook(self, names, compatible=(), incompatible=()) -> bytes:
+        columns = {"name": names, "compatible": compatible, "incompatible": incompatible}
+        df = pd.DataFrame({key: pd.Series(list(value), dtype=object)
+                           for key, value in columns.items()})
+        buffer = io.BytesIO()
+        df.to_excel(buffer, index=False)
+        return buffer.getvalue()
+
+    def test_database_directory_is_created(self):
+        """Test that the application starts without an existing database directory."""
+        self.assertTrue(os.path.exists(os.path.join("database", "seating.db")))
+
+    def test_extra_table_is_used(self):
+        """Test that the saved plan has more tables when constraints require it."""
+        result = self._upload(self._workbook(
+            ["Alice", "Bob", "Charlie", "David"], incompatible=["Alice/Bob"]))
+        self.assertTrue(result["status"], result)
+        db = self.main.SessionLocal()
+        plan = db.get(self.main.SeatingSession, result["session_id"]).seating_plan
+        db.close()
+        self.assertEqual(len(plan), 2)
+
+    def test_names_with_spaces(self):
+        """Test that spaces around names do not break the upload."""
+        result = self._upload(self._workbook(["Alice ", "Bob"], ["Alice: Bob"]))
+        self.assertTrue(result["status"], result)
+
+    def test_unreadable_file(self):
+        """Test that a file that is not a workbook is refused without an exception."""
+        self.assertFalse(self._upload(b"not a workbook")["status"])
+
+    def test_capacity_has_a_minimum(self):
+        """Test that the API declares 1 as the minimum table capacity."""
+        parameters = self.main.app.openapi()["paths"]["/upload/"]["post"]["parameters"]
+        capacity = next(p for p in parameters if p["name"] == "table_capacity")
+        self.assertEqual(capacity["schema"]["minimum"], 1)
+
+
+if __name__ == '__main__':
+    unittest.main()

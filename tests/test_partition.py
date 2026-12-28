@@ -9,6 +9,8 @@ python -m unittest tests.test_partition
 
 
 import unittest
+from unittest import mock
+
 from backend.utils.partition import partition_people
 
 
@@ -110,6 +112,46 @@ class TestPartitionPeople(unittest.TestCase):
         self.assertEqual(
             len(groups), 1, "All people should be in a single group.")
         self.assertCountEqual(groups[0], person_names)
+
+    def test_more_groups_than_minimum(self):
+        """
+        Test that an extra group is used when the minimum number is not enough.
+        """
+        person_names = ["Alice", "Bob", "Charlie", "David"]
+        groups = partition_people(person_names, [], [("Alice", "Bob")], 4)
+        self.assertEqual(len(groups), 2)
+        self.assertCountEqual(
+            [person for group in groups for person in group], person_names)
+        self.assertFalse(any({"Alice", "Bob"} <= set(group) for group in groups))
+
+    def test_block_larger_than_capacity(self):
+        """
+        Test that chained compatible pairs exceeding the capacity have no solution.
+        """
+        groups = partition_people(
+            ["Alice", "Bob", "Charlie"], [("Alice", "Bob"), ("Bob", "Charlie")], [], 2)
+        self.assertEqual(groups, [])
+
+    def test_solver_out_of_time(self):
+        """
+        Test that a valid partition is returned when the solver has no time left.
+        """
+        person_names = ["Alice", "Bob", "Charlie", "David", "Eve"]
+        with mock.patch("backend.utils.partition.MAX_SOLVER_SECONDS", 0):
+            groups = partition_people(
+                person_names, [("Alice", "Bob")], [("Bob", "Charlie")], 3)
+        self.assertCountEqual(
+            [person for group in groups for person in group], person_names)
+        self.assertTrue(all(len(group) <= 3 for group in groups))
+        self.assertTrue(any({"Alice", "Bob"} <= set(group) for group in groups))
+        self.assertFalse(any({"Bob", "Charlie"} <= set(group) for group in groups))
+
+    def test_invalid_capacity(self):
+        """
+        Test that a capacity lower than 1 is refused.
+        """
+        with self.assertRaises(ValueError):
+            partition_people(["Alice"], [], [], 0)
 
 
 if __name__ == '__main__':
