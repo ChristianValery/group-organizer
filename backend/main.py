@@ -1,15 +1,15 @@
 """
 This module defines the FastAPI application and the endpoints for uploading
 and downloading seating arrangements. It uses SQLite to store the seating
-arrangements and the uploaded Excel files.
+arrangements. The uploaded Excel files are not kept.
 
 The application uses SQLAlchemy to interact with the SQLite database and
 Pydantic to define the data models. The endpoints are defined using FastAPI
 decorators.
 
 The upload endpoint accepts an Excel file and processes it to generate a
-seating arrangement. It stores the session ID, the uploaded file, and the
-seating plan in the SQLite database.
+seating arrangement. It stores the session ID and the seating plan in the
+SQLite database.
 
 The download endpoint accepts a session ID and retrieves the seating plan
 from the database. It writes the seating plan to an Excel file and returns
@@ -37,8 +37,8 @@ The `safely_delete_file` function is used to safely delete files, handling
 exceptions such as `PermissionError` and `FileNotFoundError`.
 
 The `upload_excel` endpoint uploads an Excel file, processes it to generate
-a seating arrangement, and stores the session ID, the file, and the seating
-plan in the SQLite database.
+a seating arrangement, and stores the session ID and the seating plan in the
+SQLite database.
 
 The `download_seating` endpoint downloads the seating arrangement as an Excel
 file using the session ID. It retrieves the seating plan from the database,
@@ -60,7 +60,7 @@ from datetime import datetime
 from fastapi import FastAPI, File, Query, UploadFile, HTTPException
 from fastapi.responses import FileResponse
 
-from sqlalchemy import create_engine, Column, String, LargeBinary, JSON, DateTime
+from sqlalchemy import create_engine, Column, String, JSON, DateTime
 from sqlalchemy.ext.declarative import declarative_base
 from sqlalchemy.orm import sessionmaker
 
@@ -88,7 +88,6 @@ class SeatingSession(Base):
     """
     __tablename__ = "seating_sessions"
     session_id = Column(String, primary_key=True, index=True)
-    uploaded_file = Column(LargeBinary) # Store the Excel file as binary data
     seating_plan = Column(JSON) # Store the seating plan as JSON
     create_at = Column(DateTime, default=datetime.now()) # Store the creation time
 
@@ -136,16 +135,16 @@ async def upload_excel(
 ) -> Dict:
     """
     Uploads an Excel file, processes it to generate a seating arrangement,
-    and stores the session ID, the file, and the seating plan in the SQLite database.
+    and stores the session ID and the seating plan in the SQLite database.
+    The uploaded file is deleted once processed.
     """
-    # Save uploaded file temporarily
-    temp_file = NamedTemporaryFile(suffix=".xlsx", delete=False)
     contents = await file.read()
+    # Save uploaded file temporarily. It is closed before use, because Windows
+    # cannot delete an open file.
+    with NamedTemporaryFile(suffix=".xlsx", delete=False) as temp_file:
+        temp_file.write(contents)
 
     try:
-        with open(temp_file.name, "wb") as f:
-            f.write(contents)
-
         success, data = process_file(temp_file.name)
         if success:
             person_names = data["person_names"]
@@ -171,7 +170,6 @@ async def upload_excel(
                     db = SessionLocal()
                     db_session = SeatingSession(
                         session_id=session_id,
-                        uploaded_file=contents, # save binary content of the uploaded file
                         seating_plan=seating_data, # save seating plan as JSON
                         create_at=datetime.now() # save the creation time
                     )
@@ -184,19 +182,6 @@ async def upload_excel(
                 except ValueError as e:
                     return {"status": False, "message": str(e)}
             else:
-                session_id = str(uuid.uuid4())
-                db = SessionLocal()
-                db_session = SeatingSession(
-                    session_id=session_id,
-                    uploaded_file=contents,
-                    seating_plan={},
-                    create_at=datetime.now()
-                )
-                db.add(db_session)
-                db.commit()
-                db.refresh(db_session)
-                db.close()
-
                 return {"status": False,
                         "message": "No seating arrangement possible with theses compatibility constraints."}
         else:

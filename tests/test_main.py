@@ -79,6 +79,28 @@ class TestUpload(unittest.TestCase):
         capacity = next(p for p in parameters if p["name"] == "table_capacity")
         self.assertEqual(capacity["schema"]["minimum"], 1)
 
+    def test_uploaded_file_is_not_stored(self):
+        """Test that only the plan is saved, and nothing when there is no plan."""
+        columns = set(self.main.SeatingSession.__table__.columns.keys())
+        self.assertEqual(columns, {"session_id", "seating_plan", "create_at"})
+        db = self.main.SessionLocal()
+        self.addCleanup(db.close)
+        before = db.query(self.main.SeatingSession).count()
+        result = self._upload(self._workbook(
+            ["Alice", "Bob"], ["Alice:Bob"], ["Alice/Bob"]))
+        self.assertFalse(result["status"])
+        self.assertEqual(db.query(self.main.SeatingSession).count(), before)
+
+    def test_no_temporary_file_is_left(self):
+        """Test that the temporary copy is deleted, whether the upload works or not."""
+        for contents in (self._workbook(["Alice", "Bob"]), b"not a workbook",
+                         b"PK\x03\x04 truncated"):
+            with self.subTest(contents=contents[:20]):
+                self._upload(contents)
+                left = [name for name in os.listdir(self.directory.name)
+                        if name.endswith(".xlsx")]
+                self.assertEqual(left, [])
+
 
 if __name__ == '__main__':
     unittest.main()
