@@ -11,11 +11,11 @@ Functions:
 - process_file(file_path: str) -> 
         Tuple[bool, Union[Dict[str, Union[Set[str], List[Set[str]]]], str]]:
     processes an Excel file containing the names of people and their compatibility constraints.
-- write_file(file_path: str, display_dictionary: Dict[str, Dict[str, str]]) -> None:
-    writes the seating arrangement to an Excel file.
+- write_file(file: Union[str, BinaryIO], display_dictionary: Dict[str, Dict[str, str]]) -> None:
+    writes the seating arrangement to an Excel file, on the disk or in memory.
 """
 
-from typing import Dict, List, Tuple, Union
+from typing import BinaryIO, Dict, List, Tuple, Union
 from zipfile import BadZipFile
 import pandas as pd
 
@@ -176,14 +176,17 @@ def process_file(file_path: str) -> \
     }
 
 
-def write_file(file_path: str, display_dictionary: Dict[str, Dict[str, str]]) -> None:
+def write_file(
+        file: Union[str, BinaryIO],
+        display_dictionary: Dict[str, Dict[str, str]]
+) -> None:
     """
     Writes the seating arrangement to an Excel file.
 
     Parameters:
     -----------
-    file_path : str
-        The path to the Excel file to write.
+    file : Union[str, BinaryIO]
+        The path to the Excel file to write, or a binary buffer.
     display_dictionary : Dict[str, Dict[str, str]]
         A dictionary representing the seating arrangement in the open space.
 
@@ -193,4 +196,4 @@ def write_file(file_path: str, display_dictionary: Dict[str, Dict[str, str]]) ->
     """
     df = pd.DataFrame({key: list(value.values())
                       for key, value in display_dictionary.items()})
-    df.to_excel(file_path, index=False)
+    df.to_excel(file, index=False)
