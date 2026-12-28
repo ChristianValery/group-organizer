@@ -1,6 +1,8 @@
 # Group Organizer / Seating Arrangement Tool
 
-The **Group Organizer / Seating Arrangement Tool** is a web application designed to streamline the process of creating seating arrangements or group assignments based on user-provided data. By leveraging advanced algorithms, it efficiently generates optimal seating plans that satisfy specified constraints and requirements.
+[![Tests](https://github.com/ChristianValery/group-organizer/actions/workflows/tests.yml/badge.svg)](https://github.com/ChristianValery/group-organizer/actions/workflows/tests.yml)
+
+The **Group Organizer / Seating Arrangement Tool** is a web application designed to streamline the process of creating seating arrangements or group assignments based on user-provided data. It uses a constraint solver to find a seating plan that respects who must sit together and who must sit apart.
 
 ## Table of Contents
 
@@ -8,6 +10,7 @@ The **Group Organizer / Seating Arrangement Tool** is a web application designed
 - [Project Structure](#project-structure)
 - [Getting Started](#getting-started)
 - [Usage Guide](#usage-guide)
+- [Tests](#tests)
 - [Dependencies](#dependencies)
 - [Contributing](#contributing)
 - [License](#license)
@@ -17,14 +20,16 @@ The **Group Organizer / Seating Arrangement Tool** is a web application designed
 
 - **Excel File Upload**: Effortlessly upload `.xlsx` files containing attendees' names and compatibility constraints.
 - **Customizable Seating**: Specify the number of seats per table/group to tailor the arrangement to your needs.
-- **Automated Arrangement**: Generate seating plans that respect all constraints, formatted for easy implementation.
+- **Automated Arrangement**: Generate seating plans that respect all constraints, or learn that the constraints contradict each other.
 - **User-Friendly Interface**: Built with Streamlit for an interactive and intuitive frontend experience.
-- **Robust Backend**: FastAPI ensures efficient and scalable backend operations.
+- **Separate Backend**: The seating plans are computed by a FastAPI service, independent of the interface.
 
 ## Project Structure
 
 ```
 group-organizer/
+├── .github/workflows/
+│   └── tests.yml
 ├── backend/
 │   ├── main.py
 │   ├── Dockerfile
@@ -33,6 +38,7 @@ group-organizer/
 │   │   └── [SQLite database files]
 │   └── utils/
 │       ├── excel_handler.py
+│       ├── openspace.py
 │       ├── partition.py
 │       ├── seat.py
 │       └── table.py
@@ -45,6 +51,7 @@ group-organizer/
 ├── tests/
 │   └── [Test files]
 ├── docker-compose.yml
+├── LICENSE
 └── README.md
 ```
 
@@ -53,7 +60,7 @@ group-organizer/
 ### Prerequisites
 
 - Install **Docker** and **Docker Compose**.
-- Ensure you have **Python 3.12.7** or higher.
+- **Python 3.12** is only needed to run the tests without Docker.
 
 ### Installation
 
@@ -76,6 +83,17 @@ group-organizer/
 
 The uploaded file is not kept. The generated plan is available for 24 hours; expired plans are deleted the next time the tool is used.
 
+## Tests
+
+From the project root, in a virtual environment:
+
+```bash
+python -m pip install -r backend/requirements.txt -r frontend/requirements.txt
+python -m unittest discover -s tests -t .
+```
+
+The same tests run on GitHub at each push to `main` and on each pull request.
+
 ## Dependencies
 
 - **Backend**: FastAPI, along with other libraries listed in `backend/requirements.txt`.
@@ -93,8 +111,17 @@ We welcome contributions to enhance this tool. Here’s how you can help:
 
 ## License
 
-This project is licensed under the MIT License, allowing for flexibility in use and distribution. You are free to use, modify, distribute, and even sell copies of the software, provided that proper credit is given. For full details, refer to [opensource.org/licenses/MIT](https://opensource.org/licenses/MIT).
+This project is licensed under the MIT License. See the [LICENSE](LICENSE) file.
 
 ## Mathematical Model
 
-The seating arrangement problem is modeled as a Constraint Satisfaction Problem (CSP) and solved using the CP-SAT solver from Google OR-Tools. The solution involves partitioning individuals into groups based on given constraints, ensuring maximum compatibility and satisfying all requirements.
+The seating arrangement problem is modeled as a Constraint Satisfaction Problem (CSP) and solved using the CP-SAT solver from Google OR-Tools. The people are partitioned into groups under these constraints:
+
+- each person belongs to exactly one group;
+- no group is empty or exceeds the table capacity;
+- the two people of a compatible pair are in the same group;
+- the two people of an incompatible pair are in different groups.
+
+The solver first tries the smallest possible number of tables, then adds one table at a time until a solution exists. It looks for a valid plan, not for the best one: all valid plans with the same number of tables are considered equal.
+
+The search is limited to 20 seconds. Beyond that, a simple first-fit method provides a plan that still respects every constraint, but may use more tables than necessary. If the constraints contradict each other, or if people who must sit together exceed the capacity of a table, the tool reports that no plan is possible.
