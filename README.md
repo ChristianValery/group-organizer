@@ -92,7 +92,7 @@ python -m pip install -r backend/requirements.txt -r frontend/requirements.txt
 python -m unittest discover -s tests -t .
 ```
 
-The same tests run on GitHub at each push to `main` and on each pull request.
+The same tests run on GitHub at each push to `main` and on each pull request. GitHub also builds the Docker images, starts the application and creates a plan with it.
 
 ## Dependencies
 
